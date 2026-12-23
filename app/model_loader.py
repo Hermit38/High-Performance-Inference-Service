@@ -17,6 +17,10 @@ CLASS_LABELS = ["setosa", "versicolor", "virginica"]
 _model: BaseEstimator | None = None
 
 
+class ModelNotLoadedError(RuntimeError):
+    """Модель не загружена: сервис жив, но не готов (клиенту — 503)."""
+
+
 def load_model(path: Path = MODEL_PATH) -> BaseEstimator:
     """Загружает модель с диска и сохраняет в глобальную переменную."""
     global _model
@@ -27,7 +31,7 @@ def load_model(path: Path = MODEL_PATH) -> BaseEstimator:
 def get_model() -> BaseEstimator:
     """Возвращает загруженную модель. Падает, если startup не отработал."""
     if _model is None:
-        raise RuntimeError("Модель не загружена: сервис запущен без lifespan-инициализации")
+        raise ModelNotLoadedError("Модель не загружена: сервис запущен без lifespan-инициализации")
     return _model
 
 

@@ -65,11 +65,50 @@ class TestPredict:
         response = client.post("/predict", json={})
         assert response.status_code == 422
 
+    def test_infinity_returns_422_not_500(self, client):
+        body = '{"sepal_length": 1e999, "sepal_width": 3.5, "petal_length": 1.4, "petal_width": 0.2}'
+        response = client.post(
+            "/predict", content=body, headers={"content-type": "application/json"}
+        )
+        assert response.status_code == 422
+
+    def test_huge_value_returns_422(self, client):
+        payload = {**VALID_PAYLOAD, "sepal_length": 1e308}
+        response = client.post("/predict", json=payload)
+        assert response.status_code == 422
+
+    def test_value_at_upper_bound_is_accepted(self, client):
+        # граница le=100 не должна резать валидные большие значения
+        payload = {**VALID_PAYLOAD, "sepal_length": 100.0}
+        response = client.post("/predict", json=payload)
+        assert response.status_code == 200
+
+
+class TestErrorHandling:
+    def test_model_not_loaded_returns_503(self, client, monkeypatch):
+        # Имитация состояния "сервис жив, но модель не загружена"
+        monkeypatch.setattr("app.model_loader._model", None)
+        response = client.post("/predict", json=VALID_PAYLOAD)
+        assert response.status_code == 503
+        assert response.json() == {"error": "Model is not loaded"}
+
+    def test_unexpected_error_returns_500_json(self, monkeypatch):
+        # Непредвиденная ошибка модели -> единый формат 500, без traceback клиенту.
+        # Отдельный клиент с raise_server_exceptions=False: middleware FastAPI
+        # отдаёт 500-ответ и параллельно пробрасывает исключение для логов —
+        # в тесте нас интересует только ответ.
+        def broken_predict(features):
+            raise ValueError("что-то сломалось внутри модели")
+
+        monkeypatch.setattr("app.main.predict", broken_predict)
+        with TestClient(app, raise_server_exceptions=False) as local_client:
+            response = local_client.post("/predict", json=VALID_PAYLOAD)
+        assert response.status_code == 500
+        assert response.json() == {"error": "Internal server error"}
+
 
 class TestMetrics:
     def test_metrics_schema_and_counters(self, client):
-        # Метрики глобальны и накапливают запросы других тестов,
-        # поэтому проверяем приращения, а не абсолютные значения
         before = client.get("/metrics").json()
         client.post("/predict", json=VALID_PAYLOAD)
         after = client.get("/metrics").json()

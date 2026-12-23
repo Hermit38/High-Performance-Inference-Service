@@ -4,16 +4,26 @@
 Документация API: http://localhost:8000/docs
 """
 
+import logging
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.metrics import metrics
-from app.model_loader import CLASS_LABELS, get_model, is_model_loaded, load_model
+from app.model_loader import (
+    CLASS_LABELS,
+    ModelNotLoadedError,
+    get_model,
+    is_model_loaded,
+    load_model,
+)
 from app.schemas import HealthResponse, IrisInput, MetricsResponse, PredictionResponse
+
+logger = logging.getLogger("fast_predict")
 
 # Легенда ТЗ: модель считает ~0.1 с. Реальный inference LogisticRegression
 # занимает ~1-2 мс, поэтому для демонстрации concurrency (Часть 3 ТЗ)
@@ -69,6 +79,19 @@ async def make_prediction(data: IrisInput) -> PredictionResponse:
         prediction_label=CLASS_LABELS[prediction],
         confidence=confidence,
     )
+
+
+@app.exception_handler(ModelNotLoadedError)
+async def model_not_loaded_handler(request: Request, exc: ModelNotLoadedError) -> JSONResponse:
+    # Сервис жив, но не готов: 503, а не 500
+    return JSONResponse(status_code=503, content={"error": "Model is not loaded"})
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    # Клиенту — единый формат без внутренностей, диагностика — в лог
+    logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+    return JSONResponse(status_code=500, content={"error": "Internal server error"})
 
 
 @app.get("/health", response_model=HealthResponse)
