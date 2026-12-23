@@ -8,11 +8,12 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from starlette.concurrency import run_in_threadpool
 
-from app.model_loader import CLASS_LABELS, get_model, load_model
-from app.schemas import IrisInput, PredictionResponse
+from app.metrics import metrics
+from app.model_loader import CLASS_LABELS, get_model, is_model_loaded, load_model
+from app.schemas import HealthResponse, IrisInput, MetricsResponse, PredictionResponse
 
 # Легенда ТЗ: модель считает ~0.1 с. Реальный inference LogisticRegression
 # занимает ~1-2 мс, поэтому для демонстрации concurrency (Часть 3 ТЗ)
@@ -30,6 +31,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="FastPredict", version="0.1.0", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def measure_response_time(request: Request, call_next):
+    """Замеряет время обработки каждого запроса и пишет в метрики."""
+    start = time.perf_counter()
+    response = await call_next(request)
+    metrics.record_request(time.perf_counter() - start, response.status_code)
+    return response
 
 
 def predict(features: list[list[float]]) -> tuple[int, float]:
@@ -59,3 +69,13 @@ async def make_prediction(data: IrisInput) -> PredictionResponse:
         prediction_label=CLASS_LABELS[prediction],
         confidence=confidence,
     )
+
+
+@app.get("/health", response_model=HealthResponse)
+async def health() -> HealthResponse:
+    return HealthResponse(status="ok", model_loaded=is_model_loaded())
+
+
+@app.get("/metrics", response_model=MetricsResponse)
+async def get_metrics() -> MetricsResponse:
+    return MetricsResponse(**metrics.snapshot())

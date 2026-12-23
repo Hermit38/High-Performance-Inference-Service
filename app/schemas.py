@@ -28,3 +28,18 @@ class PredictionResponse(BaseModel):
     prediction: int = Field(description="Класс: 0 (setosa), 1 (versicolor), 2 (virginica)")
     prediction_label: str = Field(description="Название вида")
     confidence: float = Field(ge=0, le=1, description="Вероятность предсказанного класса")
+
+
+class HealthResponse(BaseModel):
+    """Состояние сервиса."""
+
+    status: str
+    model_loaded: bool
+
+
+class MetricsResponse(BaseModel):
+    """Статистика запросов."""
+
+    total_requests: int
+    total_errors: int
+    avg_response_time_ms: float
