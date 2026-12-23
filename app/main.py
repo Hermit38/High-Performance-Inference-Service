@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from starlette.concurrency import run_in_threadpool
 
 from app.model_loader import CLASS_LABELS, get_model, load_model
 from app.schemas import IrisInput, PredictionResponse
@@ -46,7 +47,13 @@ async def make_prediction(data: IrisInput) -> PredictionResponse:
 
     # Вариант А (простой): прямой вызов блокирующей функции в async-коде.
     # Пока predict() выполняется, event loop стоит — все остальные запросы ждут.
-    prediction, confidence = predict(data.to_feature_list())
+    # Замер: 10 параллельных запросов -> 1.02 с (последовательная обработка).
+    # prediction, confidence = predict(data.to_feature_list())
+
+    # Вариант Б (правильный для CPU-bound): вынос блокирующего вызова
+    # в пул потоков. Event loop свободен и обслуживает другие запросы,
+    # пока потоки выполняют inference.
+    prediction, confidence = await run_in_threadpool(predict, data.to_feature_list())
     return PredictionResponse(
         prediction=prediction,
         prediction_label=CLASS_LABELS[prediction],
